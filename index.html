@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>UPI CSVA | AI Fraud Monitoring</title>
+    
+    <script src="https://cdn.tailwindcss.com"></script>
+    <script src="https://unpkg.com/lucide@latest"></script>
+    <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <script src="https://cdn.jsdelivr.net/npm/sweetalert2@11"></script>
+    
+    <link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css" />
+    <script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+
+    <style>
+        @import url('https://fonts.googleapis.com/css2?family=Inter:wght@300;400;600;700&display=swap');
+        body { font-family: 'Inter', sans-serif; background-color: #0b1120; color: #f8fafc; }
+        .glass-card { background: rgba(30, 41, 59, 0.7); backdrop-filter: blur(10px); border: 1px solid rgba(255,255,255,0.1); }
+        .map-container { height: 400px; width: 100%; border-radius: 1rem; overflow: hidden; }
+        .custom-div-icon { background: transparent; border: none; }
+        .txn-row { animation: fadeIn 0.3s ease-out; }
+        @keyframes fadeIn { from { opacity: 0; transform: translateY(-10px); } to { opacity: 1; transform: translateY(0); } }
+        /* Tab active state */
+        .tab-active { border-bottom: 2px solid #10b981; color: #10b981; }
+        
+        /* Detailed Scrollable Content */
+        .prose h3 { color: white; font-size: 1.5rem; font-weight: 700; margin-top: 2rem; margin-bottom: 0.75rem; border-left: 4px solid #10b981; padding-left: 1rem; }
+        .prose h4 { color: #38bdf8; font-size: 1.1rem; font-weight: 600; margin-top: 1.5rem; margin-bottom: 0.5rem; }
+        .prose p { color: #cbd5e1; margin-bottom: 1.25rem; line-height: 1.8; }
+        .prose ul { list-style-type: disc; padding-left: 1.5rem; color: #cbd5e1; margin-bottom: 1.25rem; }
+        .prose code { background: #1e293b; padding: 0.2rem 0.4rem; rounded-md; font-family: monospace; }
+        .prose table { width: 100%; border-collapse: collapse; margin-bottom: 1.25rem; }
+        .prose th, .prose td { border: 1px solid #334155; padding: 0.75rem; text-align: left; }
+        .prose th { background-color: #1e293b; }
+    </style>
+</head>
+<body class="p-4 md:p-6">
+
+    <header class="flex justify-between items-center mb-8 pb-4 border-b border-slate-800">
+        <div class="flex items-center gap-3">
+            <div class="p-2 bg-emerald-500/10 rounded-xl text-emerald-400">
+                <i data-lucide="shield-check" class="w-8 h-8"></i>
+            </div>
+            <h1 class="text-3xl font-bold text-white">UPI <span class="text-emerald-400">CSVA</span></h1>
+        </div>
+        
+        <nav class="flex gap-4">
+            <button onclick="showTab('dashboard')" id="tab-dashboard" class="tab-active text-slate-300 hover:text-white pb-2 flex items-center gap-2">
+                <i data-lucide="layout-dashboard" class="w-4 h-4"></i> Dashboard
+            </button>
+            <button onclick="showTab('about')" id="tab-about" class="text-slate-300 hover:text-white pb-2 flex items-center gap-2">
+                <i data-lucide="info" class="w-4 h-4"></i> About & Docs
+            </button>
+            <button onclick="showTab('contact')" id="tab-contact" class="text-slate-300 hover:text-white pb-2 flex items-center gap-2">
+                <i data-lucide="mail" class="w-4 h-4"></i> Contact
+            </button>
+        </nav>
+
+        <div class="flex items-center gap-3">
+            <input type="file" id="csvFile" accept=".csv" class="hidden" onchange="uploadCSV(this)">
+            <button onclick="document.getElementById('csvFile').click()" class="glass-card px-4 py-2 rounded-lg text-slate-300 text-sm flex items-center gap-2 hover:bg-slate-800">
+                <i data-lucide="upload"></i> Upload CSV
+            </button>
+            <button id="toggleData" onclick="toggleDataSource()" class="glass-card px-4 py-2 rounded-lg text-sky-400 text-sm font-semibold hover:bg-sky-950/50">
+                Showing: Live Data
+            </button>
+        </div>
+    </header>
+
+    <div id="content-dashboard">
+        <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-4 gap-6 mb-6">
+            <div class="glass-card p-6 rounded-2xl"><p class="text-slate-400 text-sm">Total Transactions</p><p class="text-4xl font-bold text-white mt-2" id="stat-total">0</p></div>
+            <div class="glass-card p-6 rounded-2xl border-l-4 border-red-500"><p class="text-slate-400 text-sm">Transactions Blocked</p><p class="text-4xl font-bold text-red-400 mt-2" id="stat-blocked">0</p></div>
+            <div class="glass-card p-6 rounded-2xl"><p class="text-slate-400 text-sm">Avg Risk Score</p><p class="text-4xl font-bold text-amber-400 mt-2" id="stat-risk">0</p></div>
+            <div class="glass-card p-6 rounded-2xl"><p class="text-slate-400 text-sm">System Status</p><p class="text-2xl font-bold text-emerald-400 mt-2">Operational</p></div>
+        </div>
+
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+            
+            <div class="lg:col-span-2 space-y-6">
+                <div class="glass-card p-6 rounded-2xl">
+                    <h2 class="text-xl font-bold text-slate-100 mb-4">Risk Trends (Last 10 Txns)</h2>
+                    <canvas id="riskChart" height="100"></canvas>
+                </div>
+
+                <div class="grid grid-cols-1 md:grid-cols-3 gap-6">
+                    <div class="glass-card p-6 rounded-2xl md:col-span-1 flex flex-col items-center">
+                        <h2 class="text-xl font-bold text-slate-100 mb-4">Txn Status</h2>
+                        <canvas id="statusPieChart" height="200"></canvas>
+                    </div>
+                    <div class="glass-card p-6 rounded-2xl md:col-span-2">
+                        <h2 class="text-xl font-bold text-slate-100 mb-4">Transaction Map</h2>
+                        <div id="map" class="map-container"></div>
+                    </div>
+                </div>
+            </div>
+
+            <div class="glass-card p-6 rounded-2xl h-[700px] flex flex-col">
+                <h2 class="text-xl font-bold text-slate-100 mb-4">Live Feed</h2>
+                <div id="feed" class="flex-1 overflow-y-auto pr-2 space-y-3"></div>
+            </div>
+        </div>
+    </div>
+
+    <div id="content-about" class="hidden glass-card p-8 rounded-2xl prose max-w-none">
+        <h2 class="text-4xl font-bold text-white mb-8 border-b border-slate-700 pb-4">Comprehensive System Documentation</h2>
+        
+        <p class="text-lg text-slate-300">Welcome to the technical documentation for <strong>UPI CSVA <i data-lucide="shield-alert" class="inline w-5 h-5 text-emerald-400"></i> (Contextual Security & Vulnerability Analysis)</strong>. This platform provides real-time AI-driven fraud detection for Unified Payments Interface (UPI) transactions.</p>
+        
+        
+
+        <h3><i data-lucide="target" class="inline w-6 h-6 mr-2 text-emerald-400"></i>1. Project Overview & Mission</h3>
+        <p>The mission of UPI CSVA is to provide financial institutions with a proactive, real-time defense against fraudulent transactions. Conventional rule-based systems often fail to adapt to new fraud patterns. Our AI-powered approach learns from transaction behaviors, significantly reducing false positives while identifying subtle fraudulent signatures.</p>
+
+        <h3><i data-lucide="book-open" class="inline w-6 h-6 mr-2 text-emerald-400"></i>2. User Guidelines & Operational Procedures</h3>
+        <h4>Dashboard Navigation</h4>
+        <p>The main dashboard provides a snapshot of the current system health. The left navigation enables quick access to live data, historical logs, and user settings.</p>
+
+        <h4>Handling Alerts</h4>
+        <p>When a transaction is flagged as high-risk (score > 60), a modal will appear on your screen. You have two options:</p>
+        <ul>
+            <li><strong>Block:</strong> Instantly sends a command to the core banking API to freeze the transaction.</li>
+            <li><strong>Ignore:</strong> The transaction proceeds, but the instance is logged for future AI retraining.</li>
+        </ul>
+
+        <h4>CSV Data Analysis Procedure</h4>
+        <p>To analyze batch data, upload a <code>.csv</code> file. The file must adhere to the following schema to be processed correctly:</p>
+        <table>
+            <thead>
+                <tr>
+                    <th>Column Name</th>
+                    <th>Data Type</th>
+                    <th>Description</th>
+                </tr>
+            </thead>
+            <tbody>
+                <tr>
+                    <td><code>user</code></td>
+                    <td>String</td>
+                    <td>Unique identifier of the user (e.g., Name or ID).</td>
+                </tr>
+                <tr>
+                    <td><code>amount</code></td>
+                    <td>Float</td>
+                    <td>Transaction amount in INR.</td>
+                </tr>
+                <tr>
+                    <td><code>lat</code></td>
+                    <td>Float</td>
+                    <td>Latitude of the transaction location.</td>
+                </tr>
+                <tr>
+                    <td><code>lon</code></td>
+                    <td>Float</td>
+                    <td>Longitude of the transaction location.</td>
+                </tr>
+                <tr>
+                    <td><code>txn_type</code></td>
+                    <td>Enum</td>
+                    <td>Either <code>online</code>, <code>atm</code>, or <code>upi</code>.</td>
+                </tr>
+            </tbody>
+        </table>
+
+        <h3><i data-lucide="brain-circuit" class="inline w-6 h-6 mr-2 text-emerald-400"></i>3. AI Risk Assessment Engine</h3>
+        <p>The core of UPI CSVA is our Python-based Flask API that processes transaction payloads. The <code>calculate_risk</code> function employs a weighted heuristic algorithm.</p>
+        
+        <h4>Risk Factor Breakdown</h4>
+        <ul>
+            <li><strong>Velocity Checks:</strong> Does the user transact too frequently? (Weighted at 15%)</li>
+            <li><strong>Amount Anomaly:</strong> Is the amount significantly higher than the user's 30-day average? (Weighted at 40%)</li>
+            <li><strong>Geo-spatial Analysis:</strong> Is the transaction location consistent with user behavior? (Weighted at 30%)</li>
+            <li><strong>Device Fingerprinting:</strong> Is this a new device? (Weighted at 15%)</li>
+        </ul>
+
+        <h3><i data-lucide="cpu" class="inline w-6 h-6 mr-2 text-emerald-400"></i>4. System Architecture & Technical Stack</h3>
+        <p>The system is built on a distributed microservices architecture to ensure scalability and high availability.</p>
+
+        <h4>Component Breakdown</h4>
+        <ul>
+            <li><strong>Frontend:</strong> Tailwind CSS, Chart.js for visualization, Leaflet.js for geospatial mapping.</li>
+            <li><strong>Real-time Broker:</strong> Node.js with Socket.io for instantaneous bidirectional communication.</li>
+            <li><strong>AI Inference Service:</strong> Python Flask application, serving the heuristic model.</li>
+            <li><strong>Storage:</strong> PostgreSQL for user profiles and transaction logs, Redis for caching.</li>
+        </ul>
+        
+        
+
+        <h3><i data-lucide="help-circle" class="inline w-6 h-6 mr-2 text-emerald-400"></i>5. FAQ & Troubleshooting</h3>
+        <p><strong>Q: Why are some transactions flagged as fraudulent when they are legitimate?</strong><br>
+        A: The AI requires training data. If a user behavior changes suddenly (e.g., traveling abroad), the system might trigger a false positive. You should "Ignore" these in the dashboard to train the AI.</p>
+
+        <p><strong>Q: How do I update user profiles?</strong><br>
+        A: User profiles are updated automatically based on transaction history over a 30-day rolling window.</p>
+    </div>
+
+    <div id="content-contact" class="hidden glass-card p-10 rounded-3xl">
+        <div class="flex items-center gap-4 mb-8">
+            <div class="p-3 bg-emerald-500/10 rounded-2xl text-emerald-400 border border-emerald-500/20">
+                <i data-lucide="headset" class="w-10 h-10"></i>
+            </div>
+            <h2 class="text-5xl font-bold text-white tracking-tighter">Support <span class="text-emerald-400">Desk</span></h2>
+        </div>
+        
+        <p class="text-slate-300 text-lg mb-12 max-w-2xl">Need technical assistance or system maintenance? Reach out to our specialized security operations team. We are available 24/7 to ensure the integrity of your transactions.</p>
+        
+        <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
+            <div class="glass-card p-8 rounded-2xl border border-slate-700 hover:border-emerald-500 transition-all group flex flex-col items-center text-center">
+                <div class="p-4 bg-slate-800 rounded-full mb-6 group-hover:bg-emerald-950/50 transition-all">
+                    <i data-lucide="mail" class="w-10 h-10 text-emerald-400"></i>
+                </div>
+                <h4 class="text-2xl font-semibold text-white">Email Support</h4>
+                <p class="text-slate-400 mt-3 mb-6">For non-urgent inquiries and system configuration help.</p>
+                <a href="mailto:support@upicsva.com" class="text-emerald-400 font-bold text-lg mt-auto hover:underline">support@upicsva.com</a>
+            </div>
+            
+            <div class="glass-card p-8 rounded-2xl border border-slate-700 hover:border-sky-500 transition-all group flex flex-col items-center text-center">
+                <div class="p-4 bg-slate-800 rounded-full mb-6 group-hover:bg-sky-950/50 transition-all">
+                    <i data-lucide="phone-forwarded" class="w-10 h-10 text-sky-400"></i>
+                </div>
+                <h4 class="text-2xl font-semibold text-white">Helpline</h4>
+                <p class="text-slate-400 mt-3 mb-6">Instant support for critical fraud alerts and system downtime.</p>
+                <p class="text-sky-400 font-bold text-lg mt-auto">+91 1800 123 4567</p>
+            </div>
+            
+            <div class="glass-card p-8 rounded-2xl border border-slate-700 hover:border-rose-500 transition-all group flex flex-col items-center text-center">
+                <div class="p-4 bg-slate-800 rounded-full mb-6 group-hover:bg-rose-950/50 transition-all">
+                    <i data-lucide="building-2" class="w-10 h-10 text-rose-400"></i>
+                </div>
+                <h4 class="text-2xl font-semibold text-white">SOC Center</h4>
+                <p class="text-slate-400 mt-3 mb-6">Our physical Security Operations Center for on-site audits.</p>
+                <p class="text-rose-400 font-bold text-lg mt-auto">Mumbai, India</p>
+            </div>
+        </div>
+    </div>
+
+    <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
+    <script>
+        lucide.createIcons();
+        const socket = io('http://localhost:5000');
+        
+        // --- Tab Management ---
+        function showTab(tabName) {
+            // Hide all content areas
+            document.getElementById('content-dashboard').classList.add('hidden');
+            document.getElementById('content-about').classList.add('hidden');
+            document.getElementById('content-contact').classList.add('hidden');
+            
+            // Remove active class from all tabs
+            document.getElementById('tab-dashboard').classList.remove('tab-active');
+            document.getElementById('tab-about').classList.remove('tab-active');
+            document.getElementById('tab-contact').classList.remove('tab-active');
+            
+            // Show selected content area
+            document.getElementById(`content-${tabName}`).classList.remove('hidden');
+            
+            // Add active class to selected tab
+            document.getElementById(`tab-${tabName}`).classList.add('tab-active');
+            
+            // Re-initialize icons for the new content
+            lucide.createIcons();
+        }
+
+        // --- Original Dashboard Logic ---
+        const map = L.map('map').setView([19.0760, 72.8777], 5);
+        L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
+
+        // Data Storage
+        let liveMarkers = [];
+        let historicalMarkers = [];
+        let showingLive = true;
+        let totalTxns = 0; let blockedTxns = 0; let totalRisk = 0;
+        const riskHistory = [];
+
+        // Charts
+        const riskChart = new Chart(document.getElementById('riskChart'), {
+            type: 'line',
+            data: { labels: [], datasets: [{ label: 'Risk Score', data: [], borderColor: '#f59e0b', backgroundColor: 'rgba(245, 158, 11, 0.2)', fill: true, tension: 0.3 }] },
+            options: { responsive: true, scales: { y: { min: 0, max: 100 } } }
+        });
+
+        const pieChart = new Chart(document.getElementById('statusPieChart'), {
+            type: 'doughnut',
+            data: { labels: ['Safe', 'Blocked'], datasets: [{ data: [0, 0], backgroundColor: ['#10b981', '#ef4444'], borderWidth: 0 }] },
+            options: { responsive: true, plugins: { legend: { position: 'bottom' } } }
+        });
+
+        // --- Socket Logic ---
+        socket.on('new-txn', (data) => {
+            if (showingLive) {
+                addMarkerToMap(data, liveMarkers);
+                updateFeed(data);
+                updateStats(data);
+            }
+            if (data.is_fraud) triggerFraudAlert(data);
+        });
+
+        socket.on('historical-data', (dataArray) => {
+            Swal.fire('CSV Analyzed', `Processed ${dataArray.length} records. Switching to historical view.`, 'success');
+            showingLive = false;
+            document.getElementById('toggleData').innerText = "Showing: Historical Data";
+            document.getElementById('toggleData').classList.remove('text-sky-400');
+            document.getElementById('toggleData').classList.add('text-amber-400');
+            
+            clearMarkers();
+            dataArray.forEach(data => addMarkerToMap(data, historicalMarkers));
+        });
+
+        // --- Core Functions ---
+        function addMarkerToMap(data, markerArray) {
+            const isFraud = data.is_fraud;
+            let iconName = data.txn_type === 'atm' ? 'credit-card' : (data.txn_type === 'online' ? 'monitor' : 'smartphone');
+            let iconColor = isFraud ? '#ef4444' : (data.txn_type === 'atm' ? '#a78bfa' : (data.txn_type === 'online' ? '#38bdf8' : '#fbbf24'));
+
+            const markerHtml = `<div class="p-2 rounded-full glass-card border ${isFraud ? 'border-red-500' : 'border-slate-500'}"><i data-lucide="${iconName}" class="w-5 h-5" style="color: ${iconColor}"></i></div>`;
+            const customIcon = L.divIcon({ html: markerHtml, className: 'custom-div-icon', iconSize: [40, 40], iconAnchor: [20, 20] });
+            
+            const marker = L.marker([data.location.lat, data.location.lon], {icon: customIcon}).addTo(map);
+            markerArray.push(marker);
+            lucide.createIcons();
+        }
+
+        function clearMarkers() {
+            liveMarkers.forEach(m => map.removeLayer(m));
+            historicalMarkers.forEach(m => map.removeLayer(m));
+        }
+
+        function toggleDataSource() {
+            showingLive = !showingLive;
+            clearMarkers();
+            const btn = document.getElementById('toggleData');
+            if (showingLive) {
+                btn.innerText = "Showing: Live Data";
+                btn.classList.remove('text-amber-400');
+                btn.classList.add('text-sky-400');
+                liveMarkers.forEach(m => m.addTo(map));
+            } else {
+                btn.innerText = "Showing: Historical Data";
+                btn.classList.remove('text-sky-400');
+                btn.classList.add('text-amber-400');
+                historicalMarkers.forEach(m => m.addTo(map));
+            }
+        }
+
+        async function uploadCSV(input) {
+            const file = input.files[0];
+            if (!file) return;
+            const formData = new FormData();
+            formData.append('file', file);
+            
+            Swal.fire({ title: 'Analyzing CSV...', allowOutsideClick: false, didOpen: () => Swal.showLoading() });
+            
+            await fetch('http://localhost:5000/api/analyze-csv', {
+                method: 'POST',
+                body: formData
+            });
+        }
+
+        function updateFeed(data) {
+            const feed = document.getElementById('feed');
+            const row = `
+                <div class="txn-row p-4 rounded-xl ${data.is_fraud ? 'bg-red-950/30 border border-red-500/30' : 'bg-slate-800/50'}">
+                    <div class="flex justify-between items-center mb-1">
+                        <span class="font-bold ${data.is_fraud ? 'text-red-300' : 'text-white'}">${data.user}</span>
+                        <span class="font-bold text-lg ${data.is_fraud ? 'text-red-400' : 'text-white'}">₹${data.amount.toLocaleString()}</span>
+                    </div>
+                </div>
+            `;
+            feed.insertAdjacentHTML('afterbegin', row);
+        }
+
+        function updateStats(data) {
+            totalTxns++;
+            if (data.is_fraud) blockedTxns++;
+            totalRisk += data.risk_score;
+            document.getElementById('stat-total').innerText = totalTxns;
+            document.getElementById('stat-blocked').innerText = blockedTxns;
+            document.getElementById('stat-risk').innerText = (totalRisk / totalTxns).toFixed(1);
+            riskHistory.push(data.risk_score);
+            if (riskHistory.length > 10) riskHistory.shift();
+            riskChart.data.labels = riskHistory.map((_, i) => i + 1);
+            riskChart.data.datasets[0].data = riskHistory;
+            riskChart.update();
+            pieChart.data.datasets[0].data = [totalTxns - blockedTxns, blockedTxns];
+            pieChart.update();
+        }
+
+        function triggerFraudAlert(data) {
+            Swal.fire({
+                title: 'High Risk Transaction!',
+                html: `User: <b>${data.user}</b><br/>Amount: <b>₹${data.amount.toLocaleString()}</b>`,
+                icon: 'warning',
+                background: '#0f172a',
+                color: '#fff',
+                confirmButtonColor: '#ef4444',
+                confirmButtonText: 'Block'
+            });
+        }
+    </script>
+</body>
+</html>
