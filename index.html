@@ -241,8 +241,7 @@
     <script src="https://cdn.socket.io/4.5.4/socket.io.min.js"></script>
     <script>
         lucide.createIcons();
-        const socket = io('http://localhost:5000');
-        
+
         // --- Tab Management ---
         function showTab(tabName) {
             // Hide all content areas
@@ -265,7 +264,7 @@
             lucide.createIcons();
         }
 
-        // --- Original Dashboard Logic ---
+        // --- Original Dashboard Logic (runs regardless of backend/socket availability) ---
         const map = L.map('map').setView([19.0760, 72.8777], 5);
         L.tileLayer('https://{s}.tile.openstreetmap.org/{z}/{x}/{y}.png').addTo(map);
 
@@ -290,43 +289,58 @@
         });
 
         // --- Socket Logic ---
+        // Guarded: if the socket.io CDN script failed to load (offline, blocked, etc.),
+        // `io` won't exist. We must NOT let that throw and kill the rest of this script.
+        let socket = null;
         let sampleDataShown = false;
         let backendConnected = false;
 
-        socket.on('connect', () => {
-            backendConnected = true;
-            if (sampleDataShown) clearSampleData();
-        });
+        try {
+            if (typeof io === 'function') {
+                socket = io('http://localhost:5000', { reconnectionAttempts: 5, timeout: 3000 });
 
-        socket.on('connect_error', () => {
-            if (!backendConnected && !sampleDataShown) showSampleData();
-        });
+                socket.on('connect', () => {
+                    backendConnected = true;
+                    if (sampleDataShown) clearSampleData();
+                });
 
-        // If we haven't heard a successful connection within 3s, assume the
-        // backend is offline and show a sample preview instead of a blank dashboard.
+                socket.on('connect_error', () => {
+                    if (!backendConnected && !sampleDataShown) showSampleData();
+                });
+
+                socket.on('new-txn', (data) => {
+                    if (showingLive) {
+                        addMarkerToMap(data, liveMarkers);
+                        updateFeed(data);
+                        updateStats(data);
+                    }
+                    if (data.is_fraud) triggerFraudAlert(data);
+                });
+
+                socket.on('historical-data', (dataArray) => {
+                    Swal.fire('CSV Analyzed', `Processed ${dataArray.length} records. Switching to historical view.`, 'success');
+                    showingLive = false;
+                    document.getElementById('toggleData').innerText = "Showing: Historical Data";
+                    document.getElementById('toggleData').classList.remove('text-sky-400');
+                    document.getElementById('toggleData').classList.add('text-amber-400');
+
+                    clearMarkers();
+                    dataArray.forEach(data => addMarkerToMap(data, historicalMarkers));
+                });
+            } else {
+                console.warn('Socket.IO client failed to load (CDN blocked or offline). Falling back to sample preview.');
+            }
+        } catch (e) {
+            console.error('Socket.IO setup failed:', e);
+            socket = null;
+        }
+
+        // If we haven't heard a successful connection within 3s (or socket.io never
+        // loaded at all), assume the backend is offline and show a sample preview
+        // instead of a blank dashboard.
         setTimeout(() => {
             if (!backendConnected && !sampleDataShown) showSampleData();
         }, 3000);
-
-        socket.on('new-txn', (data) => {
-            if (showingLive) {
-                addMarkerToMap(data, liveMarkers);
-                updateFeed(data);
-                updateStats(data);
-            }
-            if (data.is_fraud) triggerFraudAlert(data);
-        });
-
-        socket.on('historical-data', (dataArray) => {
-            Swal.fire('CSV Analyzed', `Processed ${dataArray.length} records. Switching to historical view.`, 'success');
-            showingLive = false;
-            document.getElementById('toggleData').innerText = "Showing: Historical Data";
-            document.getElementById('toggleData').classList.remove('text-sky-400');
-            document.getElementById('toggleData').classList.add('text-amber-400');
-            
-            clearMarkers();
-            dataArray.forEach(data => addMarkerToMap(data, historicalMarkers));
-        });
 
         // --- Core Functions ---
         function addMarkerToMap(data, markerArray) {
